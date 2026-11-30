@@ -362,6 +362,8 @@ ol,ul{{margin:0;padding-left:22px;color:#9da7b3;font-size:13.5px}}
 li{{margin:6px 0}}
 code{{background:#161b22;border:1px solid #21262d;border-radius:6px;padding:1px 6px;font-size:12.5px;color:#79c0ff}}
 .card{{background:#151b23;border:1px solid #232a33;border-radius:14px;padding:18px 20px;margin-top:12px}}
+.card a{{color:#58a6ff;text-decoration:none;font-weight:600;margin-right:10px}}
+.card a:hover{{text-decoration:underline}}
 .warn{{border-color:#9e6a03;background:#1f1a0f}}
 .foot{{margin-top:40px;color:#5d6672;font-size:12px;border-top:1px solid #21262d;padding-top:16px}}
 a.link{{color:#58a6ff;text-decoration:none}}
@@ -392,9 +394,7 @@ a.link{{color:#58a6ff;text-decoration:none}}
 </div>
 
 <h2>版本与更新</h2>
-<div class="card"><ul>
-<li><strong>{version}</strong>（{date}）：搜索支持拼写容错、中文拆词排序，结果上限提升到 120，多源并行检索</li>
-</ul></div>
+<div class="card">{history_html}</div>
 
 <h2>安装步骤</h2>
 <div class="card"><ol>
@@ -827,6 +827,34 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- 下载页 ----
 
+    def _history_html(self, meta):
+        """当前版本 + 历史版本；有安装包的给下载链接，没有的只列更新说明"""
+        cur = {'version': meta.get('version'), 'date': meta.get('date'),
+               'notes': meta.get('notes') or [], 'files': meta.get('files') or []}
+        entries = [cur] + [h for h in (meta.get('history') or [])
+                           if h.get('version') != cur['version']]
+        out = []
+        for i, e in enumerate(entries):
+            ver = e.get('version') or '?'
+            tag = ' <span class="badge" style="padding:1px 8px">最新</span>' if i == 0 else ''
+            notes = ''.join('<li>%s</li>' % n for n in (e.get('notes') or []))
+            links = ''
+            for f in (e.get('files') or []):
+                links += '<a href="/download/%s">%s</a>  ' % (f, f.split('.')[-1].upper())
+            meta_line = ''
+            bits = []
+            if e.get('date'):
+                bits.append(e['date'])
+            if links:
+                bits.append(links)
+            else:
+                bits.append('<span class="sub">安装包未归档</span>')
+            meta_line = ' · '.join(bits)
+            out.append('<div style="margin:0 0 14px"><strong>%s</strong>%s<br>'
+                       '<span class="sub">%s</span><ul style="margin:6px 0 0 18px">%s</ul></div>'
+                       % (ver, tag, meta_line, notes or '<li>—</li>'))
+        return ''.join(out)
+
     def _site_base(self):
         cfg = self.app.server_cfg
         return (cfg.get('site_base') or cfg.get('public_base') or '').rstrip('/')
@@ -899,6 +927,7 @@ class Handler(BaseHTTPRequestHandler):
             base=self._site_base(),
             verify=self._verify_metas(),
             downloads_badge=dl_badge,
+            history_html=self._history_html(meta),
         )
         self._send(200, page, 'text/html; charset=utf-8')
 
@@ -1107,9 +1136,20 @@ class Handler(BaseHTTPRequestHandler):
                 meta = json.load(open(meta_path, 'r', encoding='utf-8'))
             except Exception:
                 meta = {}
+            # 注意：必须先把"上一版"存下来，再 update，否则拿到的是新值
+            old_ver, old_date = meta.get('version'), meta.get('date')
+            old_notes, old_files = meta.get('notes') or [], meta.get('files') or []
+            history = body.get('history')
             meta.update({'version': version, 'date': time.strftime('%Y-%m-%d'),
                          'files': files,
-                         'notes': body.get('notes') or meta.get('notes') or []})
+                         'notes': body.get('notes') or old_notes})
+            if history is not None:
+                meta['history'] = history
+            elif old_ver and old_ver != version:
+                hist = [h for h in (meta.get('history') or []) if h.get('version') != old_ver]
+                hist.insert(0, {'version': old_ver, 'date': old_date,
+                                'notes': old_notes, 'files': old_files})
+                meta['history'] = hist[:20]
             json.dump(meta, open(meta_path, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
             log.info('下载页已切换到 %s：%s', version, ', '.join(files))
             return self.json_out(meta)
