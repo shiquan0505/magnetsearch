@@ -57,7 +57,8 @@ CREATE TABLE IF NOT EXISTS downloads(
     file    TEXT NOT NULL,
     ip      TEXT DEFAULT '',
     ua      TEXT DEFAULT '',
-    referer TEXT DEFAULT ''
+    referer TEXT DEFAULT '',
+    plat    TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_downloads_ts ON downloads(ts DESC);
 CREATE TABLE IF NOT EXISTS claim_codes(
@@ -97,6 +98,10 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.executescript(SCHEMA)
+            try:
+                self._conn.execute("ALTER TABLE downloads ADD COLUMN plat TEXT DEFAULT ''")
+            except sqlite3.DatabaseError:
+                pass        # 列已存在
             try:
                 self._conn.execute('PRAGMA journal_mode=WAL')
             except sqlite3.DatabaseError:
@@ -318,24 +323,69 @@ class Store:
         return self._query('SELECT * FROM claim_codes ORDER BY created_at DESC LIMIT ?', (limit,))
 
     # ---- 下载统计 ----
+    DEDUPE_WINDOW = 600          # 同 IP + 同文件 10 分钟内只计一次
+
+    @staticmethod
+    def ua_class(ua):
+        u = (ua or '').lower()
+        if 'macintosh' in u or 'mac os x' in u:
+            return 'mac'
+        if 'iphone' in u or 'ipad' in u or 'ios' in u:
+            return 'ios'
+        if 'android' in u:
+            return 'android'
+        if 'windows' in u:
+            return 'win'
+        if u.startswith('curl') or 'python' in u or 'wget' in u or 'go-http' in u or 'scrapy' in u:
+            return 'bot'
+        if 'linux' in u or 'x11' in u:
+            return 'linux'
+        return 'other'
+
     def log_download(self, file, ip='', ua='', referer=''):
-        self._exec('INSERT INTO downloads(ts,file,ip,ua,referer) VALUES(?,?,?,?,?)',
-                   (now(), file[:120], ip[:60], (ua or '')[:200], (referer or '')[:200]))
+        ts = now()
+        cls = self.ua_class(ua)
+        if ip:
+            dup = self._query_one(
+                'SELECT id FROM downloads WHERE file=? AND ip=? AND ts>=? LIMIT 1',
+                (file[:120], ip[:60], ts - self.DEDUPE_WINDOW))
+            if dup:
+                return False          # 重复/刷量，不计数
+        self._exec('INSERT INTO downloads(ts,file,ip,ua,referer,plat) VALUES(?,?,?,?,?,?)',
+                   (ts, file[:120], ip[:60], (ua or '')[:200], (referer or '')[:200], cls))
+        return True
+
+    def backfill_plat(self):
+        rows = self._query('SELECT id,ua FROM downloads WHERE plat IS NULL OR plat=\'\'')
+        for r in rows:
+            self._exec('UPDATE downloads SET plat=? WHERE id=?', (self.ua_class(r['ua']), r['id']))
+        return len(rows)
 
     def download_stats(self, days=14):
         ts = now()
-        day = ts - (ts % 86400)
-        total = (self._query_one('SELECT COUNT(*) c FROM downloads') or {}).get('c', 0)
-        today = (self._query_one('SELECT COUNT(*) c FROM downloads WHERE ts>=?', (day,)) or {}).get('c', 0)
-        week = (self._query_one('SELECT COUNT(*) c FROM downloads WHERE ts>=?', (ts - 7 * 86400,))
-                or {}).get('c', 0)
+        lt = time.localtime(ts)
+        day = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)))
+        one = lambda sql, args=(): (self._query_one(sql, args) or {}).get('c', 0) or 0
+        total = one('SELECT COUNT(*) c FROM downloads')
+        today = one('SELECT COUNT(*) c FROM downloads WHERE ts>=?', (day,))
+        week = one('SELECT COUNT(*) c FROM downloads WHERE ts>=?', (ts - 7 * 86400,))
+        uniq = one('SELECT COUNT(DISTINCT ip) c FROM downloads')
+        uniq_today = one('SELECT COUNT(DISTINCT ip) c FROM downloads WHERE ts>=?', (day,))
+        valid = one("SELECT COUNT(*) c FROM downloads WHERE plat='mac'")          # 真正的 macOS 下载
+        valid_today = one("SELECT COUNT(*) c FROM downloads WHERE plat='mac' AND ts>=?", (day,))
+        by_plat = self._query('SELECT plat, COUNT(*) c FROM downloads GROUP BY plat ORDER BY c DESC')
         by_file = self._query(
-            'SELECT file, COUNT(*) c, MAX(ts) last_ts FROM downloads GROUP BY file ORDER BY c DESC')
+            "SELECT file, COUNT(*) c, COUNT(DISTINCT ip) ips, "
+            "SUM(CASE WHEN plat='mac' THEN 1 ELSE 0 END) mac, MAX(ts) last_ts "
+            'FROM downloads GROUP BY file ORDER BY c DESC')
         by_day = self._query(
-            "SELECT strftime('%Y-%m-%d', ts, 'unixepoch', 'localtime') d, COUNT(*) c "
+            "SELECT strftime('%Y-%m-%d', ts, 'unixepoch', 'localtime') d, COUNT(*) c, "
+            "COUNT(DISTINCT ip) ips, SUM(CASE WHEN plat='mac' THEN 1 ELSE 0 END) mac "
             'FROM downloads WHERE ts>=? GROUP BY d ORDER BY d DESC', (ts - days * 86400,))
-        recent = self._query('SELECT ts,file,ip,referer FROM downloads ORDER BY id DESC LIMIT 50')
+        recent = self._query('SELECT ts,file,ip,plat,referer FROM downloads ORDER BY id DESC LIMIT 50')
         return {'total': total, 'today': today, 'week': week,
+                'unique_ips': uniq, 'unique_ips_today': uniq_today,
+                'valid': valid, 'valid_today': valid_today, 'by_plat': by_plat,
                 'by_file': by_file, 'by_day': by_day, 'recent': recent}
 
     # ---- stats ----

@@ -55,8 +55,9 @@ button.gray{background:#30363d}
 
 <h3>下载统计</h3>
 <div class="stats" id="dlstats"></div>
-<table id="dlfiles"><thead><tr><th>文件</th><th>下载次数</th><th>最近一次</th></tr></thead><tbody></tbody></table>
-<table id="dldays"><thead><tr><th>日期</th><th>下载次数</th></tr></thead><tbody></tbody></table>
+<table id="dlfiles"><thead><tr><th>文件</th><th>下载次数</th><th>独立 IP</th><th>有效(macOS)</th><th>最近一次</th></tr></thead><tbody></tbody></table>
+<div class="muted" id="dlplat" style="margin:4px 0 6px"></div>
+<table id="dldays"><thead><tr><th>日期</th><th>下载次数</th><th>独立 IP</th></tr></thead><tbody></tbody></table>
 
 <h3>待支付订单（可手动补单）</h3>
 <table id="pending"><thead><tr><th>订单</th><th>设备</th><th>金额</th><th>创建时间</th><th></th></tr></thead><tbody></tbody></table>
@@ -152,14 +153,17 @@ async function load() {
   if (dl && dl.code === 0) {
     const d = dl.data;
     $('#dlstats').innerHTML = [
-      ['累计下载', d.total], ['今日', d.today], ['近 7 天', d.week]
+      ['累计下载', d.total], ['今日', d.today], ['近 7 天', d.week],
+      ['独立 IP', d.unique_ips || 0], ['有效下载(macOS)', d.valid || 0], ['今日有效', d.valid_today || 0]
     ].map(x => `<div class="card"><b>${x[1]}</b><span class="muted">${x[0]}</span></div>`).join('');
     $('#dlfiles tbody').innerHTML = (d.by_file || []).length ? d.by_file.map(r => `<tr>
-        <td><code>${r.file}</code></td><td>${r.c}</td><td>${fmt(r.last_ts)}</td></tr>`).join('')
-      : '<tr><td colspan="3" class="empty">还没有下载记录</td></tr>';
+        <td><code>${r.file}</code></td><td>${r.c}</td><td>${r.ips || 0}</td><td>${r.mac || 0}</td><td>${fmt(r.last_ts)}</td></tr>`).join('')
+      : '<tr><td colspan="5" class="empty">还没有下载记录</td></tr>';
+    const platTxt = (d.by_plat || []).map(x => `${x.plat}:${x.c}`).join('  ');
+    const el = document.getElementById('dlplat'); if (el) el.textContent = '平台分布：' + (platTxt || '—');
     $('#dldays tbody').innerHTML = (d.by_day || []).length ? d.by_day.map(r => `<tr>
-        <td>${r.d}</td><td>${r.c}</td></tr>`).join('')
-      : '<tr><td colspan="2" class="empty">最近 14 天没有下载</td></tr>';
+        <td>${r.d}</td><td>${r.c}</td><td>${r.ips || 0}</td></tr>`).join('')
+      : '<tr><td colspan="3" class="empty">最近 14 天没有下载</td></tr>';
   }
 
   const o = await api('/admin/api/orders?status=pending&limit=30');

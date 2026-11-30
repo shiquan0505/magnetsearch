@@ -373,7 +373,7 @@ a.link{{color:#58a6ff;text-decoration:none}}
 </div></div>
 
 <div class="badges">
-<span class="badge">累计下载 {downloads} 次</span>
+{downloads_badge}
 <span class="badge">macOS {min_macos}+</span>
 <span class="badge">Intel / Apple 芯片（Rosetta 2）</span>
 <span class="badge">试用 {trial} 天</span>
@@ -882,9 +882,12 @@ class Handler(BaseHTTPRequestHandler):
                 name=name, label=label, size=human(size), sha=digest,
                 cls=primary, href='/download/' + urllib.parse.quote(name)))
         try:
-            dl_total = self.app.store.download_stats(1)['total']
+            st = self.app.store.download_stats(1)
+            # 只展示「真正 macOS 客户端下载」的次数，且太少时不展示（避免爬虫刷出来的虚数）
+            n = st.get('valid') or 0
+            dl_badge = ('<span class="badge">累计下载 %d 次</span>' % n) if n >= 5 else ''
         except Exception:
-            dl_total = 0
+            dl_badge = ''
         page = DOWNLOAD_PAGE.format(
             version=meta.get('version', '3.3'),
             date=meta.get('date', ''),
@@ -895,7 +898,7 @@ class Handler(BaseHTTPRequestHandler):
             contact=(self.app.cfg['payment'].get('manual') or {}).get('contact', ''),
             base=self._site_base(),
             verify=self._verify_metas(),
-            downloads=dl_total,
+            downloads_badge=dl_badge,
         )
         self._send(200, page, 'text/html; charset=utf-8')
 
@@ -1149,6 +1152,15 @@ class Handler(BaseHTTPRequestHandler):
                 })
             return self.json_out({'state': state, 'counts': counts, 'now': ts, 'users': data})
 
+        if action == 'downloads/reset' and method == 'POST':
+            body, _ = self.read_body()
+            if (body.get('confirm') or '') != 'yes':
+                return self.fail('需要 {"confirm":"yes"}', 400)
+            before = self.app.store.download_stats(1)['total']
+            self.app.store._exec('DELETE FROM downloads')
+            log.info('下载统计已清空（原有 %d 条）', before)
+            return self.json_out({'cleared': before})
+
         if action == 'downloads' and method == 'GET':
             days = min(90, int(query.get('days', ['14'])[0] or 14))
             return self.json_out(store.download_stats(days))
@@ -1193,6 +1205,13 @@ def main(argv=None):
             except Exception:
                 log.warning('清理任务异常\n%s', traceback.format_exc())
             time.sleep(120)
+
+    try:
+        n = app.store.backfill_plat()
+        if n:
+            log.info('下载记录平台分类回填 %d 条', n)
+    except Exception as e:
+        log.warning('回填 plat 失败：%s', e)
 
     threading.Thread(target=housekeeping, daemon=True).start()
     try:
