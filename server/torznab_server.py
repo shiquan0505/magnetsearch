@@ -141,13 +141,18 @@ def search(q):
             buckets.append((tag, []))
     pool.shutdown(wait=False)
 
-    merged, seen = [], set()
+    merged, seen = [], {}
     for tag, batch in buckets:
         for r in batch:
             h = r.get('hash')
-            if not h or h in seen:
+            if not h:
                 continue
-            seen.add(h)
+            if h in seen:
+                prev = seen[h]
+                prev['seeders'] = max(int(prev.get('seeders') or 0), int(r.get('seeders') or 0))
+                prev['peers'] = max(int(prev.get('peers') or 0), int(r.get('peers') or 0))
+                continue
+            seen[h] = r
             if tag:
                 r['source'] = '%s ⭐%s' % (r.get('source', ''), tag)
             merged.append(r)
@@ -160,10 +165,34 @@ def search(q):
     return merged
 
 
+# 公开 tracker：磁力链接只带 DHT 时，国内网络常常"能连上但没速度"；
+# 附上这些 tracker 能显著提升找到 peer 的概率（约 8-10 个即可，太多会被客户端丢）
+PUBLIC_TRACKERS = [
+    'udp://tracker.opentrackr.org:1337/announce',
+    'udp://open.tracker.cl:1337/announce',
+    'udp://tracker.openbittorrent.com:6969/announce',
+    'udp://tracker.torrent.eu.org:451/announce',
+    'udp://exodus.desync.com:6969/announce',
+    'udp://tracker.dler.org:6969/announce',
+    'udp://explodie.org:6969/announce',
+    'udp://opentracker.i2p.rocks:6969/announce',
+    'udp://tracker.tiny-vps.com:6969/announce',
+    'udp://tracker1.bt.moack.co.kr:80/announce',
+]
+
+
+def build_magnet(hash_, title):
+    base = 'magnet:?xt=urn:btih:%s&dn=%s' % (hash_, urllib.parse.quote(title or hash_))
+    return base + ''.join('&tr=' + urllib.parse.quote(t, safe='') for t in PUBLIC_TRACKERS)
+
+
 def torznab_xml(results):
     def item(r):
-        title = (r.get('title') or r['hash']).replace(']]>', ']]&gt;')
-        magnet = 'magnet:?xt=urn:btih:%s&dn=%s' % (r['hash'], urllib.parse.quote(title))
+        raw_title = r.get('title') or r['hash']
+        if match.is_dead(r):
+            raw_title = raw_title + '  ⚠️无做种'
+        title = raw_title.replace(']]>', ']]&gt;')
+        magnet = build_magnet(r['hash'], title)
         return ('<item>'
                 '<title><![CDATA[%s]]></title>'
                 '<guid isPermaLink="false">%s</guid>'

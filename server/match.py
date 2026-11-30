@@ -208,9 +208,24 @@ def rank_value(q, item):
     return 3.0 * exact + 2.0 * sim + 0.6 * pos + 0.25 * seed - spam_penalty(cleaned)
 
 
+def health_penalty(item):
+    """死种/僵尸种惩罚：做种为 0 的排在后面，避免用户点进去"没速度"。
+    索引站上报的做种数常常过期，所以只做排序惩罚，不做硬过滤（可能误杀刚发布的资源）。"""
+    se = int(item.get('seeders') or 0)
+    le = int(item.get('peers') or 0)
+    if se > 0:
+        return 0.0
+    return 1.5 if le > 0 else 2.5        # 0 种 0 下载 = 基本死种
+
+
+def is_dead(item):
+    return int(item.get('seeders') or 0) <= 0 and int(item.get('peers') or 0) <= 0
+
+
 def rank_key(q, item):
-    """给 sorted(key=...) 用：分数相同时按做种数"""
-    return (round(rank_value(q, item), 4), int(item.get('seeders') or 0))
+    """给 sorted(key=...) 用：先按相关度（含健康度惩罚），再按做种数"""
+    score = rank_value(q, item) - health_penalty(item)
+    return (round(score, 4), int(item.get('seeders') or 0))
 
 
 def expand_queries(q):
