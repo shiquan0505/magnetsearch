@@ -13,7 +13,8 @@ h1{font-size:20px;margin:0}
 .card b{font-size:22px;display:block;line-height:1.3}
 .muted{color:#8b949e;font-size:12px}
 h3{font-size:13px;color:#8b949e;font-weight:500;margin:22px 0 8px}
-table{width:100%;border-collapse:collapse;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px;table-layout:auto}
+td{max-width:340px;word-break:break-all}
 th,td{text-align:left;padding:8px 10px;border-bottom:1px solid #21262d}
 th{color:#8b949e;font-weight:500;font-size:12px}
 code{color:#79c0ff;font-family:ui-monospace,Menlo,monospace;font-size:12px}
@@ -23,6 +24,9 @@ button.gray{background:#30363d}
 .tag.paid{background:#1a7f3722;color:#3fb950}
 .tag.pending{background:#9e6a0322;color:#d29922}
 .empty{color:#5d6672;font-size:12px;padding:10px 2px}
+code.dev{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;
+ cursor:pointer;word-break:break-all;white-space:normal;color:#8b949e}
+code.dev:hover{color:#58a6ff;text-decoration:underline}
 .tabbtn{background:#1b1f27;color:#c9d1d9;border:1px solid #30363d;border-radius:8px;
  padding:6px 12px;margin-right:8px;cursor:pointer;font-size:13px}
 .tabbtn.active{background:#2f81f7;color:#fff;border-color:#2f81f7}
@@ -121,6 +125,18 @@ async function load() {
     ['已支付订单', d.orders_paid], ['待支付', d.orders_pending], ['收入', money(d.revenue_cents)]
   ].map(x => `<div class="card"><b>${x[1]}</b><span class="muted">${x[0]}</span></div>`).join('');
 
+  // 设备号完整显示 + 点击复制
+  function devId(id) {
+    if (!id) return '-';
+    // 完整显示（不截断），允许换行；点击复制
+    return `<code class="dev" title="点击复制" onclick="copyText('${id}', this)">${id}</code>`;
+  }
+  function copyText(t, el) {
+    navigator.clipboard?.writeText(t).then(() => {
+      const old = el.textContent; el.textContent = '已复制';
+      setTimeout(() => { el.textContent = old; }, 900);
+    });
+  }
   let userState = 'trial';
   async function loadUsers(state) {
     const r = await api('/admin/api/users?state=' + state);
@@ -136,7 +152,7 @@ async function load() {
       const left = u.licensed ? '永久'
         : (u.trial_left > 0 ? Math.ceil(u.trial_left / 86400) + ' 天'
         : '逾期 ' + Math.ceil(u.trial_overdue / 86400) + ' 天');
-      return `<tr><td><code>${(u.device_id || '').slice(0, 18)}…</code></td><td>${st}</td>
+      return `<tr><td>${devId(u.device_id)}</td><td>${st}</td>
         <td>${fmt(u.first_seen)}</td><td>${left}</td><td>${fmt(u.last_seen)}</td>
         <td>${u.app_version || '-'}</td><td>${u.pending_orders || 0}</td><td>${u.note || ''}</td></tr>`;
     }).join('');
@@ -169,7 +185,7 @@ async function load() {
   const o = await api('/admin/api/orders?status=pending&limit=30');
   $('#pending tbody').innerHTML = (o.data || []).length ? o.data.map(r => `<tr>
       <td><code>${r.order_id}</code></td>
-      <td><code>${r.device_id.slice(0, 14)}…</code></td>
+      <td>${devId(r.device_id)}</td>
       <td>${money(r.amount_cents)}</td>
       <td>${fmt(r.created_at)}</td>
       <td><button onclick="markPaid('${r.order_id}')">标记已付</button></td></tr>`).join('')
@@ -182,19 +198,19 @@ async function load() {
                                             : '<span class="tag pending">未使用</span>');
       return `<tr><td><code>${r.code.slice(0,3)}-${r.code.slice(3)}</code></td>
         <td>${fmt(r.created_at)}</td><td>${r.ip || '-'}</td><td>${state}</td>
-        <td><code>${r.device_id ? r.device_id.slice(0, 14) + '…' : '-'}</code></td></tr>`;
+        <td>${devId(r.device_id)}</td></tr>`;
     }).join('') : '<tr><td colspan="5" class="empty">还没有人领过码</td></tr>';
 
   const p = await api('/admin/api/orders?status=paid&limit=30');
   $('#paid tbody').innerHTML = (p.data || []).length ? p.data.map(r => `<tr>
       <td><code>${r.order_id}</code></td>
-      <td><code>${r.device_id.slice(0, 14)}…</code></td>
+      <td>${devId(r.device_id)}</td>
       <td>${money(r.amount_cents)}</td><td>${fmt(r.paid_at)}</td></tr>`).join('')
     : '<tr><td colspan="4" class="empty">暂无</td></tr>';
 
   const dv = await api('/admin/api/devices?limit=30');
   $('#devices tbody').innerHTML = (dv.data || []).length ? dv.data.map(r => `<tr>
-      <td><code>${r.device_id.slice(0, 18)}…</code></td>
+      <td>${devId(r.device_id)}</td>
       <td>${fmt(r.first_seen)}</td><td>${fmt(r.last_seen)}</td><td>${r.app_version || '-'}</td>
       <td>${r.blocked ? '<span class="tag pending">已封禁</span>' : '<span class="tag paid">正常</span>'}</td>
       <td><button class="gray" onclick="grantDevice('${r.device_id}')">发授权</button></td></tr>`).join('')
